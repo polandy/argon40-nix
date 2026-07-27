@@ -103,6 +103,14 @@ The Argon EON is a NAS case with HDD bays and an RTC module. It uses the same ba
           { temperature = 45; speed = 55; }
           { temperature = 50; speed = 100; }
         ];
+
+        # How often disk temperatures are read (default: 900).
+        # Must be longer than the drives' standby timeout (`hdparm -S`):
+        # reading a temperature is device I/O that resets the drive's idle
+        # countdown, so polling faster than the timeout keeps the disks
+        # spinning permanently. Only lower this if the drives are never
+        # meant to spin down.
+        hddTempPollSeconds = 900;
       };
     };
   };

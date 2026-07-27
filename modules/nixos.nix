@@ -141,6 +141,25 @@ in {
             default = [];
             description = "HDD temperature-to-fan-speed mappings. Empty list disables HDD fan control. Only applicable to Argon EON.";
           };
+
+          hddTempPollSeconds = lib.mkOption {
+            type = lib.types.ints.positive;
+            default = 900;
+            description = ''
+              How often disk temperatures are read, in seconds.
+
+              Must be longer than the drives' standby timeout (`hdparm -S`).
+              Reading a drive's temperature is device I/O that resets its idle
+              countdown, so polling more often than the timeout keeps the disks
+              spinning permanently. The default of 15 minutes clears the common
+              10 minute timeout.
+
+              Lower it only if disk temperature needs to drive the fan quickly
+              and the drives are never meant to spin down. Disk temperatures
+              change over minutes, so a short interval buys very little; the CPU
+              temperature is read every cycle regardless.
+            '';
+          };
         };
       };
     };
@@ -238,6 +257,11 @@ in {
           Restart = "always";
           RemainAfterExit = true;
           ExecStart = "${cfg.package}/bin/argononed SERVICE";
+          # Keeps disk temperature polling from resetting the drives' idle
+          # countdown -- see eon.settings.hddTempPollSeconds.
+          Environment = [
+            "ARGON_HDD_TEMP_INTERVAL=${toString cfg.eon.settings.hddTempPollSeconds}"
+          ];
         };
       };
 
