@@ -138,6 +138,16 @@ def _find_oled_bus():'
     substituteInPlace src/argoneonoled.py \
       --replace-fail 'for bus_num in [5, 1, 0]:' 'for bus_num in _oled_bus_candidates():'
 
+    # A failed speed write must not be recorded as applied: upstream updates
+    # prevspeed *before* the try block, so after a single I/O error the daemon
+    # considers the speed set and never retries until the target changes.
+    # That turns one transient bus error into a permanently wrong fan speed.
+    # Record the speed only after the write succeeded so errors are retried.
+    substituteInPlace src/argononed.py \
+      --replace-fail "$(printf '\t\tprevspeed = newspeed\n\t\ttry:')" "$(printf '\t\ttry:')"
+    substituteInPlace src/argononed.py \
+      --replace-fail "$(printf '\t\t\targonregister_setfanspeed(bus, newspeed, argonregsupport)\n\t\t\ttime.sleep(30)')" "$(printf '\t\t\targonregister_setfanspeed(bus, newspeed, argonregsupport)\n\t\t\tprevspeed = newspeed\n\t\t\ttime.sleep(30)')"
+
     substituteInPlace src/*.py --replace '/etc/argon/' ${outputFilesDir}
   '';
 
