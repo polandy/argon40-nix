@@ -74,6 +74,70 @@ def argonsysinfo_getmaxhddtemp():
     return value
 THROTTLE_EOF
 
+    # Upstream hardcodes the i2c bus as SMBus(1) with SMBus(0) as fallback.
+    # Kernel i2c bus *numbers* are not stable: on BCM2711 with recent kernels
+    # the SoC's other controllers (fef04500/fef09500) claim i2c-0 and i2c-1,
+    # pushing the GPIO-header bus -- where all Argon hardware lives (fan MCU
+    # 0x1a, OLED 0x3c, RTC 0x51) -- up to i2c-3. SMBus(1) still opens fine
+    # (the device node exists), so every command goes to the wrong controller
+    # and fails silently: the fan never spins, and the OLED/RTC probes report
+    # phantom hardware defects. Resolve the bus by its devicetree address
+    # (7e804000, identical on every Pi the Argon cases fit) and fall back to
+    # the legacy numbers only when no such bus exists (e.g. non-BCM SoCs).
+    substituteInPlace src/argonregister.py \
+      --replace-fail 'def argonregister_initializebusobj():' 'def argonregister_initializebusobj_legacy():'
+
+    cat >> src/argonregister.py <<'BUSFIX_EOF'
+
+
+# The GPIO-header i2c controller sits at devicetree address 7e804000 on every
+# Pi model the Argon cases fit (BCM2835..BCM2711). Its kernel bus number is
+# not stable across kernel versions and overlays, so resolve it by address.
+def argonregister_getbusnumber():
+    import glob
+    import re
+    for namefile in glob.glob("/sys/class/i2c-dev/i2c-*/name"):
+        try:
+            with open(namefile) as f:
+                busname = f.read()
+        except OSError:
+            continue
+        if "7e804000" in busname:
+            match = re.search(r"/i2c-(\d+)/name$", namefile)
+            if match:
+                return int(match.group(1))
+    return None
+
+
+def argonregister_initializebusobj():
+    busnum = argonregister_getbusnumber()
+    if busnum is not None:
+        try:
+            return smbus.SMBus(busnum)
+        except Exception:
+            print("Unable to open i2c bus %d, falling back to legacy bus numbers" % busnum)
+    return argonregister_initializebusobj_legacy()
+BUSFIX_EOF
+
+    # Same numbering problem for the OLED probe: [5, 1, 0] is a list of
+    # guessed bus numbers and misses the renumbered GPIO bus entirely, which
+    # is what produces "Unable to detect OLED on any i2c bus" on perfectly
+    # healthy hardware. Probe the resolved bus first, keep the guesses as
+    # fallback.
+    substituteInPlace src/argoneonoled.py \
+      --replace-fail 'def _find_oled_bus():' 'def _oled_bus_candidates():
+    from argonregister import argonregister_getbusnumber
+    busnum = argonregister_getbusnumber()
+    fallback = [5, 1, 0]
+    if busnum is None:
+        return fallback
+    return [busnum] + [b for b in fallback if b != busnum]
+
+
+def _find_oled_bus():'
+    substituteInPlace src/argoneonoled.py \
+      --replace-fail 'for bus_num in [5, 1, 0]:' 'for bus_num in _oled_bus_candidates():'
+
     substituteInPlace src/*.py --replace '/etc/argon/' ${outputFilesDir}
   '';
 
