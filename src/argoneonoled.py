@@ -347,8 +347,9 @@ def oled_reset():
 		# Set display start line to 0
 		bus.write_byte_data(ADDR_OLED, 0, 0x40)
 
-		# Set segment re-map (column 127 to SEG0)
-		bus.write_byte_data(ADDR_OLED, 0, 0xA1)
+		# Set segment re-map (column 0 to SEG0; 0xA1 mirrors the image
+		# horizontally on the EON panel)
+		bus.write_byte_data(ADDR_OLED, 0, 0xA0)
 
 		# Set COM output scan direction (remapped)
 		bus.write_byte_data(ADDR_OLED, 0, 0xC8)
