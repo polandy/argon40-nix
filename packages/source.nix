@@ -74,6 +74,52 @@ def argonsysinfo_getmaxhddtemp():
     return value
 THROTTLE_EOF
 
+    # The throttle above covers the *fan loop's* disk polling, but the OLED
+    # display loop calls argonsysinfo_gethddtemp() (SMART I/O) and
+    # argonsysinfo_listhddusage() (mdadm -D on the md device, real block
+    # reads) directly, once per minute -- fast enough to reset the drives'
+    # idle countdown forever: the same failure mode all over again. Cache
+    # both behind the same interval so an OLED refresh never touches a disk.
+    substituteInPlace src/argonsysinfo.py \
+      --replace-fail 'def argonsysinfo_gethddtemp():' 'def argonsysinfo_gethddtemp_uncached():'
+    substituteInPlace src/argonsysinfo.py \
+      --replace-fail 'def argonsysinfo_listhddusage():' 'def argonsysinfo_listhddusage_uncached():'
+
+    cat >> src/argonsysinfo.py <<'OLEDCACHE_EOF'
+
+
+# Same caching as argonsysinfo_getmaxhddtemp() above, for the two calls the
+# OLED display loop makes every minute. A sleeping drive yields no readings;
+# the cache then holds that empty result for the interval, which is correct:
+# a sleeping disk needs neither cooling nor a temperature on the display.
+_argon_hddtempdict_cache = None
+
+
+def argonsysinfo_gethddtemp():
+    global _argon_hddtempdict_cache
+    now = time.monotonic()
+    if (_argon_hddtempdict_cache is not None
+            and now - _argon_hddtempdict_cache[0] < ARGON_HDD_TEMP_INTERVAL):
+        return _argon_hddtempdict_cache[1]
+    value = argonsysinfo_gethddtemp_uncached()
+    _argon_hddtempdict_cache = (now, value)
+    return value
+
+
+_argon_hddusage_cache = None
+
+
+def argonsysinfo_listhddusage():
+    global _argon_hddusage_cache
+    now = time.monotonic()
+    if (_argon_hddusage_cache is not None
+            and now - _argon_hddusage_cache[0] < ARGON_HDD_TEMP_INTERVAL):
+        return _argon_hddusage_cache[1]
+    value = argonsysinfo_listhddusage_uncached()
+    _argon_hddusage_cache = (now, value)
+    return value
+OLEDCACHE_EOF
+
     # Upstream hardcodes the i2c bus as SMBus(1) with SMBus(0) as fallback.
     # Kernel i2c bus *numbers* are not stable: on BCM2711 with recent kernels
     # the SoC's other controllers (fef04500/fef09500) claim i2c-0 and i2c-1,
