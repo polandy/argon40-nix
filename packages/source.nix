@@ -165,6 +165,62 @@ def argonregister_initializebusobj():
     return argonregister_initializebusobj_legacy()
 BUSFIX_EOF
 
+    # The RAID detail behind the OLED storage/raid screens shelled out to
+    # `mdadm -D`, which reads the members' superblocks with O_DIRECT: +2
+    # block reads on the active mirror per call, uncachable, and enough to
+    # wake a drive that just reached standby (measured 2026-08-07 via
+    # /sys/block/sdb/stat: +2 reads on every single invocation). Replace it
+    # with a sysfs/procfs implementation -- the same information without any
+    # device I/O. "used" is not available in sysfs and reads as 0; the raid
+    # screen is the only consumer and shows array health, not usage.
+    substituteInPlace src/argonsysinfo.py \
+      --replace-fail 'def argonsysinfo_getraiddetail(devname):' 'def argonsysinfo_getraiddetail_mdadm(devname):'
+
+    cat >> src/argonsysinfo.py <<'RAIDSYSFS_EOF'
+
+
+# sysfs-based replacement for the mdadm -D shell-out -- same return shape,
+# no device I/O (mdadm -D reads member superblocks with O_DIRECT and wakes
+# sleeping drives). See the nix postPatch note.
+def argonsysinfo_getraiddetail(devname):
+    base = "/sys/block/" + devname + "/md/"
+
+    def _read(name, default=""):
+        try:
+            with open(base + name) as f:
+                return f.read().strip()
+        except OSError:
+            return default
+
+    def _int(value):
+        try:
+            return int(value)
+        except ValueError:
+            return 0
+
+    devices = _int(_read("raid_disks", "0"))
+    degraded = _int(_read("degraded", "0"))
+    try:
+        # 512-byte sectors -> KiB, matching mdadm's "Array Size" unit
+        with open("/sys/block/" + devname + "/size") as f:
+            size = int(f.read().strip()) // 2
+    except (OSError, ValueError):
+        size = 0
+    rebuildstat = ""
+    if _read("sync_action", "idle") not in ("idle", ""):
+        completed = _read("sync_completed", "").split("/")
+        if len(completed) == 2:
+            try:
+                rebuildstat = str(int(completed[0]) * 100 // int(completed[1])) + "%"
+            except (ValueError, ZeroDivisionError):
+                rebuildstat = ""
+    return {"state": _read("array_state", "unknown"),
+            "raidtype": _read("level", ""),
+            "size": size, "used": 0, "devices": devices,
+            "active": devices - degraded, "working": devices - degraded,
+            "failed": degraded, "spare": 0, "rebuildstat": rebuildstat}
+RAIDSYSFS_EOF
+
     # Same numbering problem for the OLED probe: [5, 1, 0] is a list of
     # guessed bus numbers and misses the renumbered GPIO bus entirely, which
     # is what produces "Unable to detect OLED on any i2c bus" on perfectly
